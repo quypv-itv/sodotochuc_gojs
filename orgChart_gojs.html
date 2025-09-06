@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<body>
+<script src="https://cdn.jsdelivr.net/npm/gojs@3.0.26/release/go.js"></script>
+
+<div id="allSampleContent" class="p-4 w-full">
+          
+            
+            
+
+
+<link href="https://fonts.googleapis.com/css?family=Inter:400,500,600&amp;subset=latin,latin-ext" rel="stylesheet" type="text/css">
+<style>
+  :modal {
+    padding: 2rem;
+    border-radius: 0.25rem;
+    border-width: 0;
+    box-shadow:
+      0 0 #0000,
+      0 0 #0000,
+      0 1px 3px 0 rgb(0 0 0 / 0.1);
+  }
+
+  #hidden {
+    font: 500 18px Inter;
+    opacity: 0;
+  }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/create-gojs-kit@3.0.26/dist/extensions/DataInspector.js"></script>
+
+<script id="code">
+  function init() {
+    myDiagram = new go.Diagram('myDiagramDiv', {
+      allowCopy: false,
+      allowDelete: false,
+      initialAutoScale: go.AutoScale.UniformToFill,
+      maxSelectionCount: 1, // users can select only one part at a time
+      validCycle: go.CycleMode.DestinationTree, // make sure users can only create trees
+      'clickCreatingTool.archetypeNodeData': {
+        // allow double-click in background to create a new node
+        name: '(New person)',
+        title: '(Title)',
+        dept: '(Dept)'
+      },
+      'clickCreatingTool.insertPart': function (loc) {
+        // method override must be function, not =>
+        const node = go.ClickCreatingTool.prototype.insertPart.call(this, loc);
+        if (node !== null) {
+          this.diagram.select(node);
+          this.diagram.commandHandler.scrollToPart(node);
+          this.diagram.commandHandler.editTextBlock(node.findObject('NAMETB'));
+        }
+        return node;
+      },
+      layout: new go.TreeLayout({
+        treeStyle: go.TreeStyle.LastParents,
+        arrangement: go.TreeArrangement.Horizontal,
+        // properties for most of the tree:
+        angle: 90,
+        layerSpacing: 35,
+        // properties for the "last parents":
+        alternateAngle: 90,
+        alternateLayerSpacing: 35,
+        alternateAlignment: go.TreeAlignment.Bus,
+        alternateNodeSpacing: 20
+      }),
+      'undoManager.isEnabled': true, // enable undo & redo
+      'themeManager.changesDivBackground': true,
+      'themeManager.currentTheme': document.getElementById('theme').value
+    });
+
+    // when the document is modified, add a "*" to the title and enable the "Save" button
+    myDiagram.addDiagramListener('Modified', (e) => {
+      const button = document.getElementById('SaveButton');
+      if (button) button.disabled = !myDiagram.isModified;
+      const idx = document.title.indexOf('*');
+      if (myDiagram.isModified) {
+        if (idx < 0) document.title += '*';
+      } else {
+        if (idx >= 0) document.title = document.title.slice(0, idx);
+      }
+    });
+
+    // set up some colors/fonts for the default ('light') and dark Themes
+    myDiagram.themeManager.set('light', {
+      colors: {
+        background: '#fff',
+        text: '#111827',
+        textHighlight: '#11a8cd',
+        subtext: '#6b7280',
+        badge: '#f0fdf4',
+        badgeBorder: '#16a34a33',
+        badgeText: '#15803d',
+        divider: '#6b7280',
+        shadow: '#9ca3af',
+        tooltip: '#1f2937',
+        levels: [
+          '#AC193D',
+          '#2672EC',
+          '#8C0095',
+          '#5133AB',
+          '#008299',
+          '#D24726',
+          '#008A00',
+          '#094AB2'
+        ],
+        dragOver: '#f0f9ff',
+        link: '#9ca3af',
+        div: '#f3f4f6'
+      },
+      fonts: {
+        name: '500 0.875rem InterVariable, sans-serif',
+        normal: '0.875rem InterVariable, sans-serif',
+        badge: '500 0.75rem InterVariable, sans-serif',
+        link: '600 0.875rem InterVariable, sans-serif'
+      }
+    });
+
+    myDiagram.themeManager.set('dark', {
+      colors: {
+        background: '#111827',
+        text: '#fff',
+        subtext: '#d1d5db',
+        badge: '#22c55e19',
+        badgeBorder: '#22c55e21',
+        badgeText: '#4ade80',
+        shadow: '#111827',
+        dragOver: '#082f49',
+        link: '#6b7280',
+        div: '#1f2937'
+      }
+    });
+
+    // this is used to determine feedback during drags
+    function mayWorkFor(node1, node2) {
+      if (!(node1 instanceof go.Node)) return false; // must be a Node
+      if (node1 === node2) return false; // cannot work for yourself
+      if (node2.isInTreeOf(node1)) return false; // cannot work for someone who works for you
+      return true;
+    }
+
+    // This converter is used by the Picture.
+    function findHeadShot(pic) {
+      if (!pic) return '../samples/images/user.svg'; // There are only 16 images on the server
+      return '../samples/images/hs' + pic;
+    }
+
+    // Used to convert the node's tree level into a theme color
+    function findLevelColor(node) {
+      return node.findTreeLevel();
+    }
+
+    // Tooltip functions removed - Email and Phone buttons disabled
+
+    // define the Node template
+    myDiagram.nodeTemplate = new go.Node(go.Panel.Spot, {
+      isShadowed: true,
+      shadowOffset: new go.Point(0, 2),
+      selectionObjectName: 'BODY',
+      // show/hide buttons when mouse enters/leaves
+      mouseEnter: (e, node) =>
+        (node.findObject('BUTTON').opacity = node.findObject('BUTTONX').opacity = 1),
+      mouseLeave: (e, node) => {
+        if (node.isSelected) return; // if selected dont hide buttons
+        node.findObject('BUTTON').opacity = node.findObject('BUTTONX').opacity = 0;
+      },
+      // handle dragging a Node onto a Node to (maybe) change the reporting relationship
+      mouseDragEnter: (e, node, prev) => {
+        const diagram = node.diagram;
+        const selnode = diagram.selection.first();
+        if (!mayWorkFor(selnode, node)) return;
+        const shape = node.findObject('SHAPE');
+        if (shape) {
+          shape._prevFill = shape.fill; // remember the original brush
+          shape.fill = diagram.themeManager.findValue('dragOver', 'colors'); // "#e0f2fe";
+        }
+      },
+      mouseDragLeave: (e, node, next) => {
+        const shape = node.findObject('SHAPE');
+        if (shape && shape._prevFill) {
+          shape.fill = shape._prevFill; // restore the original brush
+        }
+      },
+      mouseDrop: (e, node) => {
+        const diagram = node.diagram;
+        const selnode = diagram.selection.first(); // assume just one Node in selection
+        if (mayWorkFor(selnode, node)) {
+          // find any existing link into the selected node
+          const link = selnode.findTreeParentLink();
+          if (link !== null) {
+            // reconnect any existing link
+            link.fromNode = node;
+          } else {
+            // else create a new link
+            diagram.toolManager.linkingTool.insertLink(node, node.port, selnode, selnode.port);
+          }
+        }
+      }
+    })
+      .add(
+        new go.Panel(go.Panel.Auto, { name: 'BODY' })
+          .add(
+            // define the node's outer shape
+            new go.Shape('RoundedRectangle', {
+              name: 'SHAPE',
+              strokeWidth: 0,
+              portId: '',
+              spot1: go.Spot.TopLeft,
+              spot2: go.Spot.BottomRight
+            }).theme('fill', 'background'),
+            new go.Panel(go.Panel.Table, { margin: 0.5, defaultRowSeparatorStrokeWidth: 0.5 })
+              .theme('defaultRowSeparatorStroke', 'divider')
+              .add(
+                new go.Panel(go.Panel.Table, { padding: new go.Margin(18, 18, 18, 24) })
+                  .addColumnDefinition(0, { width: 240 })
+                  .add(
+                    new go.Panel(go.Panel.Table, {
+                      column: 0,
+                      alignment: go.Spot.Left,
+                      stretch: go.Stretch.Vertical,
+                      defaultAlignment: go.Spot.Left
+                    })
+                      .add(
+                        new go.Panel(go.Panel.Horizontal, { row: 0 })
+                          .add(
+                            new go.TextBlock({ editable: true, minSize: new go.Size(10, 14) })
+                              .bindTwoWay('text', 'name')
+                              .theme('stroke', 'text')
+                              .theme('font', 'name'),
+                            new go.Panel(go.Panel.Auto, { margin: new go.Margin(0, 0, 0, 10) })
+                              .add(
+                                new go.Shape('Capsule', { parameter1: 6, parameter2: 6 })
+                                  .theme('fill', 'badge')
+                                  .theme('stroke', 'badgeBorder'),
+                                new go.TextBlock({
+                                  editable: true,
+                                  minSize: new go.Size(10, 12),
+                                  margin: new go.Margin(2, -1)
+                                })
+                                  .bindTwoWay('text', 'dept')
+                                  .theme('stroke', 'badgeText')
+                                  .theme('font', 'badge')
+                              )
+                          ),
+                        new go.TextBlock({ row: 1, editable: true, minSize: new go.Size(10, 14) })
+                          .bindTwoWay('text', 'title')
+                          .theme('stroke', 'subtext')
+                          .theme('font', 'normal')
+                      ),
+                    new go.Panel(go.Panel.Spot, { isClipping: true, column: 1 })
+                      .add(
+                        new go.Shape('Circle', { desiredSize: new go.Size(50, 50), strokeWidth: 0 }),
+                        new go.Picture({
+                          name: 'PICTURE',
+                          source: '../samples/images/user.svg',
+                          desiredSize: new go.Size(50, 50)
+                        }).bind('source', 'pic', findHeadShot)
+                      )
+                  ),
+                new go.Panel(go.Panel.Table, {
+                  row: 1,
+                  stretch: go.Stretch.Horizontal,
+                  defaultColumnSeparatorStrokeWidth: 0.5
+                })
+                  .theme('defaultColumnSeparatorStroke', 'divider')
+                  // Email and Phone buttons removed
+              )
+          ), // end Auto Panel
+        new go.Shape('RoundedLeftRectangle', {
+          alignment: go.Spot.Left,
+          alignmentFocus: go.Spot.Left,
+          stretch: go.Stretch.Vertical,
+          width: 6,
+          strokeWidth: 0
+        }).themeObject('fill', '', 'levels', findLevelColor),
+        go.GraphObject.build('Button', {
+          name: 'BUTTON',
+          alignment: go.Spot.Right,
+          opacity: 0, // initially not visible
+          click: (e, button) => addEmployee(button.part)
+        })
+          // button is visible either when node is selected or on mouse-over
+          .bindObject('opacity', 'isSelected', (s) => (s ? 1 : 0))
+          .add(
+            new go.Shape('PlusLine', { width: 8, height: 8, stroke: '#0a0a0a', strokeWidth: 2 })
+          ),
+        go.GraphObject.build('TreeExpanderButton', {
+          _treeExpandedFigure: 'LineUp',
+          _treeCollapsedFigure: 'LineDown',
+          name: 'BUTTONX',
+          alignment: go.Spot.Bottom,
+          opacity: 0 // initially not visible
+        })
+          // button is visible either when node is selected or on mouse-over
+          .bindObject('opacity', 'isSelected', (s) => (s ? 1 : 0))
+      )
+      .theme('shadowColor', 'shadow')
+      // for sorting, have the Node.text be the data.name
+      .bind('text', 'name')
+      // bind the Part.layerName to control the Node's layer depending on whether it isSelected
+      .bindObject('layerName', 'isSelected', (sel) => (sel ? 'Foreground' : ''))
+      .bindTwoWay('isTreeExpanded');
+
+    // makeBottomButton function removed - Email and Phone buttons disabled
+
+    function addEmployee(node) {
+      if (!node) return;
+      const thisemp = node.data;
+      let newnode;
+      myDiagram.model.commit((m) => {
+        const newemp = {
+          name: '(New person)',
+          title: '(Title)',
+          dept: thisemp.dept,
+          parent: thisemp.key
+        };
+        m.addNodeData(newemp);
+        newnode = myDiagram.findNodeForData(newemp);
+        // set location so new node doesn't animate in from top left
+        if (newnode) newnode.location = node.location;
+      }, 'add employee');
+      myDiagram.commandHandler.scrollToPart(newnode);
+    }
+
+    // the context menu allows users to make a position vacant,
+    // remove a role and reassign the subtree, or remove a department
+    myDiagram.nodeTemplate.contextMenu = go.GraphObject.build('ContextMenu')
+      .add(
+        go.GraphObject.build('ContextMenuButton', {
+          click: (e, button) => addEmployee(button.part.adornedPart)
+        }).add(new go.TextBlock('Add Employee')),
+        go.GraphObject.build('ContextMenuButton', {
+          click: (e, button) => {
+            const node = button.part.adornedPart;
+            if (node !== null) {
+              const thisemp = node.data;
+              myDiagram.model.commit((m) => {
+                // update the name, picture, email, and phone, but leave the title/department
+                m.set(thisemp, 'name', '(Vacant)');
+                m.set(thisemp, 'pic', '');
+                m.set(thisemp, 'email', 'none');
+                m.set(thisemp, 'phone', 'none');
+              }, 'vacate');
+            }
+          }
+        }).add(new go.TextBlock('Vacate Position')),
+        go.GraphObject.build('ContextMenuButton', {
+          click: (e, button) => {
+            // reparent the subtree to this node's boss, then remove the node
+            const node = button.part.adornedPart;
+            if (node !== null) {
+              myDiagram.model.commit((m) => {
+                const chl = node.findTreeChildrenNodes();
+                // iterate through the children and set their parent key to our selected node's parent key
+                while (chl.next()) {
+                  const emp = chl.value;
+                  m.setParentKeyForNodeData(emp.data, node.findTreeParentNode().data.key);
+                }
+                // and now remove the selected node itself
+                m.removeNodeData(node.data);
+              }, 'reparent remove');
+            }
+          }
+        }).add(new go.TextBlock('Remove Role')),
+        go.GraphObject.build('ContextMenuButton', {
+          click: (e, button) => {
+            // remove the whole subtree, including the node itself
+            const node = button.part.adornedPart;
+            if (node !== null) {
+              myDiagram.commit((d) => d.removeParts(node.findTreeParts()), 'remove dept');
+            }
+          }
+        }).add(new go.TextBlock('Remove Department'))
+      );
+
+    // define the Link template
+    myDiagram.linkTemplate = new go.Link({
+      routing: go.Routing.Orthogonal,
+      layerName: 'Background',
+      corner: 5
+    }).add(new go.Shape({ strokeWidth: 2 }).theme('stroke', 'link')); // the link shape
+
+    // read in the JSON-format data from the "mySavedModel" element
+    load();
+
+    // support editing the properties of the selected person in HTML
+    myInspector = new Inspector('myInspector', myDiagram, {
+      properties: {
+        key: { readOnly: true },
+        // Don't show these temporary data values
+        EMAIL: { show: false },
+        PHONE: { show: false }
+      }
+    });
+
+    // Setup zoom to fit button
+    document
+      .getElementById('zoomToFit')
+      .addEventListener('click', () => myDiagram.commandHandler.zoomToFit());
+
+    document.getElementById('centerRoot').addEventListener('click', () => {
+      myDiagram.scale = 1;
+      myDiagram.commandHandler.scrollToPart(myDiagram.findNodeForKey(1));
+    });
+  } // end init
+
+  // Show the diagram's model in JSON format
+  function save() {
+    document.getElementById('mySavedModel').value = myDiagram.model.toJson();
+    myDiagram.isModified = false;
+  }
+  function load() {
+    myDiagram.model = go.Model.fromJson(document.getElementById('mySavedModel').value);
+    // make sure new data keys are unique positive integers
+    let lastkey = 1;
+    myDiagram.model.makeUniqueKeyFunction = (model, data) => {
+      let k = data.key || lastkey;
+      while (model.findNodeDataForKey(k)) k++;
+      data.key = lastkey = k;
+      return k;
+    };
+  }
+
+  function changeTheme() {
+    const myDiagram = go.Diagram.fromDiv('myDiagramDiv');
+    if (myDiagram) {
+      myDiagram.themeManager.currentTheme = document.getElementById('theme').value;
+    }
+  }
+
+  window.addEventListener('DOMContentLoaded', () => {
+    dialog = document.querySelector('dialog');
+    dialog.addEventListener('click', (e) => {
+      dialog.close();
+    });
+    // setTimeout only to ensure font is loaded before loading diagram
+    // you may want to use an asset loading library for this
+    // to keep this sample simple, it does not
+    setTimeout(() => {
+      init();
+    }, 300);
+  });
+</script>
+
+<div id="sample">
+  <div id="myDiagramDiv" style="border: solid 1px black; height: 625px"></div>
+  Theme:
+  <select id="theme" onchange="changeTheme()">
+    <option value="system">System</option>
+    <option value="light">Light</option>
+    <option value="dark" selected="">Dark</option>
+  </select>
+  <div>
+    Edit details:<br>
+    <div id="myInspector"></div>
+  </div>
+  <p><button id="zoomToFit">Zoom to Fit</button> <button id="centerRoot">Center on root</button></p>
+ 
+  <div>
+    <div>
+      <button id="SaveButton" onclick="save()">Save</button>
+      <button onclick="load()">Load</button>
+      Diagram Model saved in JSON format:
+    </div>
+    <textarea id="mySavedModel" style="width: 100%; height: 270px">{ "class": "go.TreeModel",
+  "nodeDataArray": [
+{"key":1, "name":"Nguyễn Đỗ Dương", "title":"HỘI ĐỒNG QUẢN TRỊ", "dept": "Hội đồng quản trị"},
+{"key":2, "name":"Vũ Thành Liêm", "title":"TỔNG GIÁM ĐỐC", "dept": "Ban điều hành", "parent":1},
+{"key":3, "name":"Nguyễn Quang Thủy", "title":"BAN KIỂM HẠNH", "dept": "Ban Kiểm hạnh", "parent":2},
+{"key":4, "name":"Ngô Đình Ngọc Quang", "title":"BAN KIỂM HẠNH", "dept": "Ban Kiểm hạnh", "parent":2},
+{"key":5, "name":"Bộ Nguyễn Thành Nhân", "title":"BAN KIỂM HẠNH", "dept": "Ban Kiểm hạnh", "parent":2},
+{"key":6, "name":"Lê Đức Bửu", "title":"BAN KIỂM HẠNH", "dept": "Ban Kiểm hạnh", "parent":2},
+{"key":7, "name":"Đặng Ngọc Toàn", "title":"BAN TRỢ LÝ", "dept": "Ban Trợ lý", "parent":2},
+{"key":8, "name":"Nguyễn Thị Ngọc Tuyết", "title":"Giám đốc Khối Nội chính", "dept": "Khối Nội chính", "parent":2},
+{"key":9, "name":"Nguyễn Đức Duy", "title":"KHỐI THI CÔNG", "dept": "Khối Thi công", "parent":2},
+{"key":20, "name":"Nguyễn Văn Thiện", "title":"KHỐI KỸ THUẬT", "dept": "Khối Kỹ thuật", "parent":2},
+{"key":10, "name":"Trần Xuân Nam", "title":"TP QTNNL", "dept": "Phòng QTNNL", "parent":8},
+{"key":11, "name":"Nguyễn Thị Hồng Phúc", "title":"TP Hành chính - QLTN", "dept": "Phòng Hành chính", "parent":8},
+{"key":12, "name":"Trần Thị Tuyết", "title":"TP Tài chính", "dept": "Phòng Tài chính", "parent":8},
+{"key":19, "name":"Ngô Đình Ngọc Quang", "title":"KHỐI GIÁM SÁT TUẦN THỦ", "dept": "Khối Giám sát Tuần thủ", "parent":8},
+{"key":13, "name":"Lê Thế Anh", "title":"Senior Project Director", "dept": "Lê Thế Anh", "parent":9},
+{"key":14, "name":"Nguyễn Hữu Thọai", "title":"Project Director", "dept": "Lê Thế Anh", "parent":13},
+{"key":15, "name":"Nguyễn Hữu Thọai", "title":"Junior Project Director", "dept": "Lê Thế Anh", "parent":13},
+{"key":16, "name":"Nguyễn Hữu Thọai", "title":"Senior Project Manager", "dept": "Lê Thế Anh", "parent":13},
+{"key":17, "name":"Nguyễn Hữu Thọai", "title":"Project Manager", "dept": "Lê Thế Anh", "parent":13},
+{"key":18, "name":"Nguyễn Hữu Thọai", "title":"Junior Project Manager", "dept": "Lê Thế Anh", "parent":13},
+{"key":21, "name":"Nguyễn Văn Tài", "title":"TP Thiết kế", "dept": "Phòng Thiết kế", "parent":20},
+{"key":22, "name":"Nguyễn Quốc Minh Huy", "title":"TP Thiết kế", "dept": "Phòng Thiết kế", "parent":20},
+{"key":23, "name":"Tô Văn Thắng", "title":"TP CCM", "dept": "Phòng Thiết kế", "parent":20},
+{"key":24, "name":"Trương Thành Lực", "title":"TP Thiết kế", "dept": "Phòng Thiết kế", "parent":20}
+ ]
+}
+    </textarea>
+  </div>
+  <dialog>
+    <div style="display: flex; flex-direction: column">
+      <p></p>
+      <p>Click anywhere to close</p>
+    </div>
+  </dialog>
+  <p id="hidden">this forces the font to load in Chromium browsers</p>
+</div>
+
+          
+        </div>
+</body>
+</html>
